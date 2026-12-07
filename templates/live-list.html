@@ -1,0 +1,5 @@
+{{define "live-list"}}
+<h1 class="list-title">{{.List.Name}}</h1>
+{{template "list-stats-update" .}}
+{{template "item-list.html" .}}
+{{end}}

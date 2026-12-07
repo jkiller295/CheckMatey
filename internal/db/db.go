@@ -1,14 +1,19 @@
 package db
 
 import (
+	"context"
 	"database/sql"
-	"time"
-	"encoding/json"
+	"fmt"
 	_ "github.com/mattn/go-sqlite3"
+	"net/url"
+	"os"
+	"path/filepath"
+	"time"
 )
 
 type DB struct {
 	conn *sql.DB
+	path string
 }
 
 type List struct {
@@ -20,69 +25,150 @@ type List struct {
 }
 
 type Item struct {
-	ID        int64
-	ListID    int64
-	Text      string
-	Done      bool
-	Notes     string
-	CreatedAt time.Time
+	ID              int64
+	ListID          int64
+	Text            string
+	Done            bool
+	Notes           string
+	CreatedAt       time.Time
+	CreatedByName   string
+	CompletedByName string
+	ModifiedByName  string
 }
-
-type BackupFile struct {
-	Version    int          `json:"version"`
-	ExportedAt string       `json:"exportedAt"`
-	Lists      []BackupList `json:"lists"`
-	Items      []BackupItem `json:"items"`
-}
-
-type BackupList struct {
-	ID        int64  `json:"id"`
-	Name      string `json:"name"`
-	CreatedAt string `json:"createdAt"`
-}
-
-type BackupItem struct {
-	ID        int64  `json:"id"`
-	ListID    int64  `json:"listId"`
-	Text      string `json:"text"`
-	Done      bool   `json:"done"`
-	Notes     string `json:"notes"`
-	CreatedAt string `json:"createdAt"`
-}
-
 
 func Open(path string) (*DB, error) {
-	conn, err := sql.Open("sqlite3", path+"?_journal_mode=WAL&_foreign_keys=on")
+	path, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
 	}
-	d := &DB{conn: conn}
-	if err := d.migrate(); err != nil {
+	uri := url.URL{Scheme: "file", Path: filepath.ToSlash(path)}
+	if filepath.VolumeName(path) != "" {
+		uri.Path = "/" + uri.Path
+	}
+	uri.RawQuery = "_journal_mode=WAL&_foreign_keys=on&_busy_timeout=5000&_txlock=immediate"
+	_, statErr := os.Stat(path)
+	if statErr != nil && !os.IsNotExist(statErr) {
+		return nil, statErr
+	}
+	conn, err := sql.Open("sqlite3", uri.String())
+	if err != nil {
 		return nil, err
+	}
+	conn.SetMaxOpenConns(1)
+	d := &DB{conn: conn, path: path}
+	if err := d.migrate(statErr == nil); err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("migrate: %w", err)
 	}
 	return d, nil
 }
 
-func (d *DB) migrate() error {
-	_, err := d.conn.Exec(`
-		CREATE TABLE IF NOT EXISTS lists (
-			id         INTEGER PRIMARY KEY AUTOINCREMENT,
-			name       TEXT    NOT NULL,
-			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-		);
-		CREATE TABLE IF NOT EXISTS items (
-			id         INTEGER PRIMARY KEY AUTOINCREMENT,
-			list_id    INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
-			text       TEXT    NOT NULL,
-			done       INTEGER NOT NULL DEFAULT 0,
-			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-		);
-	`)
+func (d *DB) Close() error { return d.conn.Close() }
+
+func (d *DB) Ping(ctx context.Context) error { return d.conn.PingContext(ctx) }
+
+func (d *DB) migrate(existing bool) error {
+	var version int
+	if err := d.conn.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	if version == 2 {
+		return nil
+	}
+	if version < 0 || version > 2 {
+		return fmt.Errorf("unsupported schema version %d", version)
+	}
+	if existing {
+		snapshot, err := os.CreateTemp(filepath.Dir(d.path), "checklist-before-migration-*.db")
+		if err != nil {
+			return err
+		}
+		if err := snapshot.Close(); err != nil {
+			return err
+		}
+		if _, err := d.conn.Exec("VACUUM INTO ?", snapshot.Name()); err != nil {
+			os.Remove(snapshot.Name())
+			return fmt.Errorf("migration backup: %w", err)
+		}
+	}
+	tx, err := d.conn.Begin()
 	if err != nil {
 		return err
 	}
-	// Migration: add notes column if it doesn't exist
-	_, _ = d.conn.Exec(`ALTER TABLE items ADD COLUMN notes TEXT NOT NULL DEFAULT ''`)
+	defer tx.Rollback()
+	// Another process may have migrated while the snapshot was being made.
+	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	if version == 2 {
+		return nil
+	}
+	if version < 0 || version > 2 {
+		return fmt.Errorf("unsupported schema version %d", version)
+	}
+	if version == 0 {
+		if err := migrateLists(tx); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(`
+  CREATE TABLE family_members (
+   id INTEGER PRIMARY KEY AUTOINCREMENT,
+   name TEXT NOT NULL,
+   name_key TEXT NOT NULL UNIQUE,
+   selection_key TEXT NOT NULL UNIQUE,
+   palette TEXT NOT NULL,
+   appearance TEXT NOT NULL,
+   font_size TEXT NOT NULL,
+   density TEXT NOT NULL,
+   language TEXT NOT NULL,
+   avatar_colour TEXT NOT NULL,
+   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+  ALTER TABLE items ADD COLUMN created_by INTEGER REFERENCES family_members(id);
+  ALTER TABLE items ADD COLUMN completed_by INTEGER REFERENCES family_members(id);
+  ALTER TABLE items ADD COLUMN completed_at DATETIME;
+  ALTER TABLE items ADD COLUMN modified_by INTEGER REFERENCES family_members(id);
+  ALTER TABLE items ADD COLUMN modified_at DATETIME;
+  PRAGMA user_version = 2;
+ `); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func migrateLists(tx *sql.Tx) error {
+	if _, err := tx.Exec(`
+  CREATE TABLE IF NOT EXISTS lists (
+   id INTEGER PRIMARY KEY AUTOINCREMENT,
+   name TEXT NOT NULL,
+   created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE TABLE IF NOT EXISTS items (
+   id INTEGER PRIMARY KEY AUTOINCREMENT,
+   list_id INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
+   text TEXT NOT NULL,
+   done INTEGER NOT NULL DEFAULT 0,
+   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+   notes TEXT NOT NULL DEFAULT ''
+  );
+ `); err != nil {
+		return err
+	}
+	var hasNotes bool
+	if err := tx.QueryRow("SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'notes')").Scan(&hasNotes); err != nil {
+		return err
+	}
+	if !hasNotes {
+		if _, err := tx.Exec("ALTER TABLE items ADD COLUMN notes TEXT NOT NULL DEFAULT ''"); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(`
+  CREATE INDEX IF NOT EXISTS items_list_done_text ON items (list_id, done, text);
+ `); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -113,7 +199,7 @@ func (d *DB) GetLists() ([]List, error) {
 		l.DoneCount = int(doneCount.Int64)
 		lists = append(lists, l)
 	}
-	return lists, nil
+	return lists, rows.Err()
 }
 
 func (d *DB) GetList(id int64) (*List, error) {
@@ -140,97 +226,121 @@ func (d *DB) CreateList(name string) (*List, error) {
 	if err != nil {
 		return nil, err
 	}
-	id, _ := res.LastInsertId()
+	id, err := res.LastInsertId()
+	if err != nil {
+		return nil, err
+	}
 	return d.GetList(id)
 }
 
 func (d *DB) RenameList(id int64, name string) error {
-	_, err := d.conn.Exec(`UPDATE lists SET name=? WHERE id=?`, name, id)
-	return err
+	result, err := d.conn.Exec(`UPDATE lists SET name=? WHERE id=?`, name, id)
+	if err != nil {
+		return err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
 }
 
 func (d *DB) DeleteList(id int64) error {
-	_, err := d.conn.Exec(`DELETE FROM lists WHERE id=?`, id)
-	return err
+	result, err := d.conn.Exec(`DELETE FROM lists WHERE id=?`, id)
+	if err != nil {
+		return err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
 }
 
 // Items
 
+const itemQuery = `
+ SELECT i.id, i.list_id, i.text, i.done, i.notes, i.created_at,
+        COALESCE(creator.name, ''), COALESCE(completer.name, ''), COALESCE(editor.name, '')
+ FROM items i
+ LEFT JOIN family_members creator ON creator.id = i.created_by
+ LEFT JOIN family_members completer ON completer.id = i.completed_by
+ LEFT JOIN family_members editor ON editor.id = i.modified_by
+`
+
+func scanItem(row interface{ Scan(...any) error }) (Item, error) {
+	var item Item
+	var done int
+	err := row.Scan(&item.ID, &item.ListID, &item.Text, &done, &item.Notes, &item.CreatedAt, &item.CreatedByName, &item.CompletedByName, &item.ModifiedByName)
+	item.Done = done == 1
+	return item, err
+}
+
 func (d *DB) GetItems(listID int64) ([]Item, error) {
-	rows, err := d.conn.Query(`
-		SELECT id, list_id, text, done, notes, created_at
-		FROM items WHERE list_id=?
-		ORDER BY done ASC, text ASC
-	`, listID)
+	rows, err := d.conn.Query(itemQuery+" WHERE i.list_id = ? ORDER BY i.done, i.text", listID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-
 	var items []Item
 	for rows.Next() {
-		var it Item
-		var done int
-		if err := rows.Scan(&it.ID, &it.ListID, &it.Text, &done, &it.Notes, &it.CreatedAt); err != nil {
+		item, err := scanItem(rows)
+		if err != nil {
 			return nil, err
 		}
-		it.Done = done == 1
-		items = append(items, it)
+		items = append(items, item)
 	}
-	return items, nil
+	return items, rows.Err()
 }
 
-func (d *DB) CreateItem(listID int64, text string) (*Item, error) {
-	res, err := d.conn.Exec(`INSERT INTO items (list_id, text) VALUES (?, ?)`, listID, text)
+// Read the item and current attribution after the write, inside the same transaction.
+func (d *DB) writeItem(member Member, query string, args ...any) (*Item, error) {
+	tx, err := d.conn.Begin()
 	if err != nil {
 		return nil, err
 	}
-	id, _ := res.LastInsertId()
-	var it Item
-	var done int
-	err = d.conn.QueryRow(`SELECT id, list_id, text, done, notes, created_at FROM items WHERE id=?`, id).
-		Scan(&it.ID, &it.ListID, &it.Text, &done, &it.Notes, &it.CreatedAt)
-	it.Done = done == 1
-	return &it, err
-}
-
-func (d *DB) ToggleItem(id int64) (*Item, error) {
-	_, err := d.conn.Exec(`UPDATE items SET done = CASE WHEN done=1 THEN 0 ELSE 1 END WHERE id=?`, id)
+	defer tx.Rollback()
+	if err := checkMember(tx, member); err != nil {
+		return nil, err
+	}
+	var id int64
+	if err := tx.QueryRow(query, args...).Scan(&id); err != nil {
+		return nil, err
+	}
+	item, err := scanItem(tx.QueryRow(itemQuery+" WHERE i.id = ?", id))
 	if err != nil {
 		return nil, err
 	}
-	var it Item
-	var done int
-	err = d.conn.QueryRow(`SELECT id, list_id, text, done, notes, created_at FROM items WHERE id=?`, id).
-		Scan(&it.ID, &it.ListID, &it.Text, &done, &it.Notes, &it.CreatedAt)
-	it.Done = done == 1
-	return &it, err
+	return &item, tx.Commit()
 }
 
-func (d *DB) UpdateItem(id int64, text string) (*Item, error) {
-	_, err := d.conn.Exec(`UPDATE items SET text=? WHERE id=?`, text, id)
-	if err != nil {
-		return nil, err
-	}
-	var it Item
-	var done int
-	err = d.conn.QueryRow(`SELECT id, list_id, text, done, notes, created_at FROM items WHERE id=?`, id).
-		Scan(&it.ID, &it.ListID, &it.Text, &done, &it.Notes, &it.CreatedAt)
-	it.Done = done == 1
-	return &it, err
+func (d *DB) CreateItem(listID int64, text string, member Member) (*Item, error) {
+	return d.writeItem(member, "INSERT INTO items (list_id, text, created_by) VALUES (?, ?, ?) RETURNING id", listID, text, member.ID)
 }
 
-func (d *DB) UpdateItemNotes(id int64, notes string) (*Item, error) {
-	_, err := d.conn.Exec(`UPDATE items SET notes=? WHERE id=?`, notes, id)
-	if err != nil {
-		return nil, err
-	}
-	var it Item
-	var done int
-	err = d.conn.QueryRow(`SELECT id, list_id, text, done, notes, created_at FROM items WHERE id=?`, id).
-		Scan(&it.ID, &it.ListID, &it.Text, &done, &it.Notes, &it.CreatedAt)
-	it.Done = done == 1
-	return &it, err
+const completionUpdate = `
+ UPDATE items
+ SET completed_by = CASE WHEN ?1 = 0 THEN NULL WHEN done <> 1 THEN ?2 ELSE completed_by END,
+     completed_at = CASE WHEN ?1 = 0 THEN NULL WHEN done <> 1 THEN CURRENT_TIMESTAMP ELSE completed_at END,
+     done = ?1
+`
+
+func (d *DB) SetItemDone(id int64, done bool, member Member) (*Item, error) {
+	return d.writeItem(member, completionUpdate+" WHERE id = ?3 RETURNING id", done, member.ID, id)
+}
+
+func (d *DB) UpdateItem(id int64, text string, member Member) (*Item, error) {
+	return d.writeItem(member, "UPDATE items SET text=?, modified_by=?, modified_at=CURRENT_TIMESTAMP WHERE id=? RETURNING id", text, member.ID, id)
+}
+
+func (d *DB) UpdateItemNotes(id int64, notes string, member Member) (*Item, error) {
+	return d.writeItem(member, "UPDATE items SET notes=?, modified_by=?, modified_at=CURRENT_TIMESTAMP WHERE id=? RETURNING id", notes, member.ID, id)
 }
 
 func (d *DB) DeleteItem(id int64) error {
@@ -243,173 +353,17 @@ func (d *DB) ClearChecked(listID int64) error {
 	return err
 }
 
-func (d *DB) CheckAll(listID int64) error {
-	_, err := d.conn.Exec(`UPDATE items SET done=1 WHERE list_id=?`, listID)
-	return err
-}
-func (d *DB) UncheckAll(listID int64) error {
-	_, err := d.conn.Exec(`UPDATE items SET done=0 WHERE list_id=?`, listID)
-	return err
-}
-
-func (d *DB) ExportBackup() (*BackupFile, error) {
-	listRows, err := d.conn.Query(`
-		SELECT id, name, created_at
-		FROM lists
-		ORDER BY created_at DESC, id DESC
-	`)
-	if err != nil {
-		return nil, err
-	}
-	defer listRows.Close()
-
-	var lists []BackupList
-	for listRows.Next() {
-		var list BackupList
-		var createdAt time.Time
-
-		if err := listRows.Scan(&list.ID, &list.Name, &createdAt); err != nil {
-			return nil, err
-		}
-
-		list.CreatedAt = createdAt.UTC().Format(time.RFC3339)
-		lists = append(lists, list)
-	}
-
-	itemRows, err := d.conn.Query(`
-		SELECT id, list_id, text, done, notes, created_at
-		FROM items
-		ORDER BY list_id ASC, done ASC, text ASC, id ASC
-	`)
-	if err != nil {
-		return nil, err
-	}
-	defer itemRows.Close()
-
-	var items []BackupItem
-	for itemRows.Next() {
-		var item BackupItem
-		var done int
-		var createdAt time.Time
-
-		if err := itemRows.Scan(&item.ID, &item.ListID, &item.Text, &done, &item.Notes, &createdAt); err != nil {
-			return nil, err
-		}
-
-		item.Done = done == 1
-		item.CreatedAt = createdAt.UTC().Format(time.RFC3339)
-		items = append(items, item)
-	}
-
-	return &BackupFile{
-		Version:    1,
-		ExportedAt: time.Now().UTC().Format(time.RFC3339),
-		Lists:      lists,
-		Items:      items,
-	}, nil
-}
-
-func (d *DB) RestoreBackup(data []byte) error {
-	var backup BackupFile
-	if err := json.Unmarshal(data, &backup); err != nil {
-		return err
-	}
-
-	if backup.Version != 1 {
-		return sql.ErrTxDone
-	}
-
+func (d *DB) SetListDone(listID int64, done bool, member Member) error {
 	tx, err := d.conn.Begin()
 	if err != nil {
 		return err
 	}
-
-	defer func() {
-		if err != nil {
-			_ = tx.Rollback()
-		}
-	}()
-
-	_, err = tx.Exec(`DELETE FROM items`)
-	if err != nil {
+	defer tx.Rollback()
+	if err := checkMember(tx, member); err != nil {
 		return err
 	}
-
-	_, err = tx.Exec(`DELETE FROM lists`)
-	if err != nil {
+	if _, err := tx.Exec(completionUpdate+" WHERE list_id = ?3", done, member.ID, listID); err != nil {
 		return err
 	}
-
-	for _, list := range backup.Lists {
-		if list.Name == "" {
-			continue
-		}
-
-		createdAt := time.Now().UTC()
-		if list.CreatedAt != "" {
-			parsed, parseErr := time.Parse(time.RFC3339, list.CreatedAt)
-			if parseErr == nil {
-				createdAt = parsed
-			}
-		}
-
-		_, err = tx.Exec(`
-			INSERT INTO lists (id, name, created_at)
-			VALUES (?, ?, ?)
-		`, list.ID, list.Name, createdAt)
-		if err != nil {
-			return err
-		}
-	}
-
-	for _, item := range backup.Items {
-		if item.Text == "" {
-			continue
-		}
-
-		createdAt := time.Now().UTC()
-		if item.CreatedAt != "" {
-			parsed, parseErr := time.Parse(time.RFC3339, item.CreatedAt)
-			if parseErr == nil {
-				createdAt = parsed
-			}
-		}
-
-		done := 0
-		if item.Done {
-			done = 1
-		}
-
-		_, err = tx.Exec(`
-			INSERT INTO items (id, list_id, text, done, notes, created_at)
-			VALUES (?, ?, ?, ?, ?, ?)
-		`, item.ID, item.ListID, item.Text, done, item.Notes, createdAt)
-		if err != nil {
-			return err
-		}
-	}
-
-	_, err = tx.Exec(`DELETE FROM sqlite_sequence WHERE name IN ('lists', 'items')`)
-	if err != nil {
-		return err
-	}
-
-	_, err = tx.Exec(`
-		INSERT INTO sqlite_sequence (name, seq)
-		SELECT 'lists', COALESCE(MAX(id), 0) FROM lists
-	`)
-	if err != nil {
-		return err
-	}
-
-	_, err = tx.Exec(`
-		INSERT INTO sqlite_sequence (name, seq)
-		SELECT 'items', COALESCE(MAX(id), 0) FROM items
-	`)
-	if err != nil {
-		return err
-	}
-
-	err = tx.Commit()
-	return err
+	return tx.Commit()
 }

@@ -1,59 +1,57 @@
 {{define "list-card.html"}}
 <div
   id="list-{{.List.ID}}"
-  class="list-card"
-  x-data="{editing:false, name:'{{js .List.Name}}'}"
+  class="list-card {{if not .List.ItemCount}}is-empty{{else if eq .List.ItemCount .List.DoneCount}}is-complete{{end}}"
+  data-swipeable data-name="{{.List.Name}}"
   hx-target="this"
   hx-swap="outerHTML">
 
-  <a href="/lists/{{.List.ID}}" class="card-link" x-show="!editing">
-    <div class="card-name">{{.List.Name}}</div>
-    <div class="card-meta">
-      {{if eq .List.ItemCount 0}}
-        <span class="meta-empty">—</span>
-      {{else if eq .List.ItemCount .List.DoneCount}}
-        <span class="meta-done">✓ {{call .T "all_done"}}</span>
-      {{else}}
-        <span class="meta-count">{{.List.DoneCount}}/{{.List.ItemCount}} {{call .T "items_done"}}</span>
-      {{end}}
+  {{template "swipe-actions" (dict "T" .T "Card" true)}}
+  <div class="card-body">
+    <div class="card-main">
+      <a href="/lists/{{.List.ID}}/{{slug .List.Name}}" class="card-link">
+        <div class="card-name">{{.List.Name}}</div>
+      </a>
+      <div class="card-progress">
+        {{if .List.ItemCount}}
+          <div class="card-meta">{{.List.DoneCount}} / {{.List.ItemCount}} {{call .T "items_done"}} <strong>{{percent .List.DoneCount .List.ItemCount}}%</strong></div>
+          <progress class="progress" aria-label="{{call .T "progress"}}" value="{{percent .List.DoneCount .List.ItemCount}}" max="100"></progress>
+        {{else}}
+          <div class="card-meta">{{call .T "empty_checklist"}}</div>
+        {{end}}
+      </div>
     </div>
-  </a>
+    <details @keydown.escape.stop="$el.open=false; $el.querySelector('summary').focus()" class="card-actions action-menu" name="list-actions">
+      <summary class="icon-btn" aria-label="{{call .T "actions"}}">{{template "menu-icon"}}</summary>
+      <div class="menu-panel">
+      <button type="button" class="icon-btn" data-input-action="/lists/{{.List.ID}}/duplicate" data-field="name" data-target="#list-grid" data-success="{{call .T "list_duplicated"}}"
+        data-title="{{call .T "duplicate_list"}}" data-label="{{call .T "list_name"}}" data-submit="{{call .T "duplicate_list"}}"
+        data-value="{{.List.Name}} {{call .T "copy_suffix"}}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>
+        {{call .T "duplicate_list"}}
+      </button>
 
-  <form
-    x-show="editing"
-    x-cloak
-    hx-put="/lists/{{.List.ID}}"
-    hx-on::after-request="editing=false"
-    @submit.prevent="htmx.trigger($el, 'submit')">
-    <input
-      type="text"
-      name="name"
-      x-model="name"
-      class="inline-edit-input"
-      @keydown.escape="editing=false"
-      x-ref="renameInput">
-    <div class="inline-edit-actions">
-      <button type="submit" class="btn-xs-primary">{{call .T "save"}}</button>
-      <button type="button" class="btn-xs-ghost" @click="editing=false">{{call .T "cancel"}}</button>
-    </div>
-  </form>
-
-  <div class="card-actions" x-show="!editing">
-    <button
-      class="icon-btn"
-      title="{{call .T "rename"}}"
-      @click="editing=true; $nextTick(()=>{ $refs.renameInput.focus(); $refs.renameInput.select() })">
-      {{template "icons/pencil" .}}
-    </button>
-    <button
-      class="icon-btn danger btn-danger"
-      title="{{call .T "delete"}}"
-      hx-delete="/lists/{{.List.ID}}"
-      hx-confirm="{{call .T "delete_list_confirm"}}"
-      hx-target="#list-grid"
-      hx-swap="outerHTML">
-      {{template "icons/trash" .}}
-    </button>
+      <button
+        class="icon-btn"
+        aria-label="{{call .T "rename"}}"
+        data-input-action="/lists/{{.List.ID}}" data-method="PUT" data-field="name" data-target="#list-{{.List.ID}}"
+        data-title="{{call .T "rename"}}" data-label="{{call .T "list_name"}}" data-submit="{{call .T "save"}}" data-value="{{.List.Name}}">
+        {{template "icons/pencil" .}} {{call .T "rename"}}
+      </button>
+      <button
+        class="icon-btn danger btn-danger"
+        aria-label="{{call .T "delete"}}"
+        hx-delete="/lists/{{.List.ID}}" hx-disabled-elt="this"
+        data-confirm="{{call .T "delete_list_confirm"}}" data-success="{{call .T "list_deleted"}}"
+        data-title="{{call .T "delete"}}" data-submit="{{call .T "delete"}}" data-subject="{{.List.Name}}"
+        hx-target="#list-grid"
+        hx-swap="outerHTML">
+        {{template "icons/trash" .}} {{call .T "delete"}}
+      </button>
+      </div>
+    </details>
   </div>
+  <button type="button" hidden data-swipe-completion hx-post="/lists/{{.List.ID}}/{{if eq .List.ItemCount .List.DoneCount}}uncheck-all{{else}}check-all{{end}}"
+    hx-vals='{"view":"card"}' hx-disabled-elt="this" {{if not .List.ItemCount}}disabled{{end}}></button>
 </div>
 {{end}}

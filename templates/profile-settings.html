@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+{{template "document-start" (dict "Page" . "Title" (call .T "profile_settings"))}}
+<body>
+  {{template "site-header" .}}
+  <main class="main-content settings-page">
+    <h1>{{call .T "profile_settings"}}</h1>
+    {{if .Error}}<p class="error-msg" role="alert">{{.Error}}</p>{{end}}
+    <form method="post" action="/settings/profile" class="profile-form" x-data>
+      <label for="name">{{call .T "your_name"}}</label>
+      <input id="name" name="name" value="{{.Member.Name}}" autocomplete="nickname" required>
+      <label for="language">{{call .T "language"}}</label>
+      <select id="language" name="language">
+        {{range .Languages}}<option value="{{.}}" {{if eq . $.Member.Language}}selected{{end}}>{{call $.T .}}</option>{{end}}
+      </select>
+      <fieldset class="palette-field" @change="document.documentElement.dataset.palette=$event.target.value">
+        <legend>{{call .T "palette"}}</legend>
+        <div class="palette-grid">
+          {{range .Palettes}}
+          <label class="palette-option" data-palette="{{.}}">
+            <input type="radio" name="palette" value="{{.}}" {{if eq . $.Member.Palette}}checked{{end}} required>
+            <span class="palette-swatch" aria-hidden="true"><i></i><i></i></span>
+            <span>{{call $.T .}}</span>
+          </label>
+          {{end}}
+        </div>
+      </fieldset>
+      <button class="btn-primary">{{call .T "save_changes"}}</button>
+    </form>
+  </main>
+  {{template "dialog" .}}
+</body>
+</html>

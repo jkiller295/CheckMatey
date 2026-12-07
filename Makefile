@@ -1,18 +1,21 @@
-.PHONY: dev build up down logs setup tidy
+.PHONY: dev build test up down logs setup tidy
 
-# Generate go.sum then run locally (requires gcc for cgo)
+# Run explicitly when changing dependencies.
 tidy:
 	go mod tidy
 
-dev: tidy
-	DB_PATH=./checklist.db go run ./cmd/main.go
+dev:
+	DB_PATH=./checklist.db CGO_ENABLED=1 go run ./cmd
 
-build: tidy
-	CGO_ENABLED=1 go build -o checklist ./cmd/main.go
+build:
+	CGO_ENABLED=1 go build -o checklist ./cmd
+
+test:
+	CGO_ENABLED=1 go test ./...
 
 # Docker
 up:
-	docker compose up --build -d
+	docker compose up --build --detach --wait
 
 down:
 	docker compose down
@@ -21,5 +24,5 @@ logs:
 	docker compose logs -f
 
 setup:
-	cp -n .env.example .env || true
-	@echo "Edit .env to set HOUSEHOLD_PASSWORD, then run: make up"
+	@test -e .env || cp .env.example .env
+	@echo "Edit HOST_PORT in .env to customise the published port, then run: make up"

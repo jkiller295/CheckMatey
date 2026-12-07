@@ -1,39 +1,39 @@
 {{define "list-stats.html"}}
 <div id="list-stats" class="list-stats">
-  {{if gt .List.ItemCount 0}}
-  <div class="list-actions">
-    {{if lt .List.DoneCount .List.ItemCount}}
-    <button
-      class="btn-ghost-sm"
-      hx-post="/lists/{{.List.ID}}/check-all"
-      hx-target="#item-list"
-      hx-swap="innerHTML"
-      hx-on::after-request="htmx.trigger('#list-stats-wrap', 'refresh-stats')">
-      {{template "icons/select-all" .}} {{call .T "select_all"}}
-    </button>
-    {{end}}
-    {{if gt .List.DoneCount 0}}
-    <button
-      class="btn-ghost-sm"
-      hx-post="/lists/{{.List.ID}}/uncheck-all"
-      hx-target="#item-list"
-      hx-swap="innerHTML"      
-      {{if eq .List.DoneCount 0}}disabled{{end}}>      
-      {{template "icons/deselect-all" .}} {{call .T "uncheck_all"}}
-    </button>
-    <button
-      class="btn-ghost-sm danger-sm"
-      hx-delete="/lists/{{.List.ID}}/checked"
-      hx-target="#item-list"
-      hx-swap="innerHTML"
-      hx-on::after-request="htmx.trigger('#list-stats-wrap', 'refresh-stats')">
-      {{template "icons/trash" .}} {{call .T "delete_checked"}}
-    </button>
-    {{end}}
+  <div class="checklist-progress">
+    <div class="progress-label"><span>{{.List.DoneCount}} / {{.List.ItemCount}} {{call .T "items_done"}}</span><strong>{{percent .List.DoneCount .List.ItemCount}}%</strong></div>
+    <progress class="progress" aria-label="{{call .T "progress"}}" value="{{percent .List.DoneCount .List.ItemCount}}" max="100"></progress>
   </div>
-  <div class="progress-bar-wrap">
-    <div class="progress-bar" style="width: {{percent .List.DoneCount .List.ItemCount}}%"></div>
-  </div>
-  {{end}}
 </div>
+{{end}}
+
+{{define "list-stats-update"}}
+  {{template "list-stats.html" .}}
+  {{template "bulk-actions" (dict "T" .T "List" .List "OOB" true)}}
+{{end}}
+
+{{define "bulk-actions"}}
+  {{$all := and (gt .List.ItemCount 0) (eq .List.DoneCount .List.ItemCount)}}
+  {{$label := "check_all_items"}}{{if $all}}{{$label = "reopen_all_items"}}{{end}}
+  <div id="list-actions" class="list-actions" {{if .OOB}}hx-swap-oob="outerHTML"{{end}}>
+    <button id="bulk-completion" type="button" class="icon-btn bulk-toggle" role="checkbox"
+      aria-checked="{{if $all}}true{{else if gt .List.DoneCount 0}}mixed{{else}}false{{end}}"
+      aria-label="{{call .T $label}}" title="{{call .T $label}}"
+      hx-post="/lists/{{.List.ID}}/{{if $all}}uncheck-all{{else}}check-all{{end}}"
+      hx-target="#item-list" hx-swap="innerHTML" hx-disabled-elt="this"
+      {{if eq .List.ItemCount 0}}disabled{{end}}>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="3" y="3" width="18" height="18" rx="4"/>
+        {{if $all}}<path d="m7.5 12 3 3 6-6"/>{{else if gt .List.DoneCount 0}}<path d="M8 12h8"/>{{end}}
+      </svg>
+    </button>
+    <button id="bulk-delete" type="button" class="icon-btn danger"
+      aria-label="{{call .T "delete_checked"}}" title="{{call .T "delete_checked"}}"
+      hx-delete="/lists/{{.List.ID}}/checked" data-confirm="{{call .T "delete_checked_confirm"}}" data-title="{{call .T "delete_checked"}}"
+      data-subject="{{.List.DoneCount}} {{call .T "items_done"}}" data-submit="{{call .T "delete"}}"
+      hx-target="#item-list" hx-swap="innerHTML" hx-disabled-elt="this"
+      {{if eq .List.DoneCount 0}}disabled{{end}}>
+      {{template "icons/trash" .}}
+    </button>
+  </div>
 {{end}}

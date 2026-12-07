@@ -1,5 +1,5 @@
 module checklist
 
-go 1.22
+go 1.27.4
 
-require github.com/mattn/go-sqlite3 v1.14.22
+require github.com/mattn/go-sqlite3 v1.14.53

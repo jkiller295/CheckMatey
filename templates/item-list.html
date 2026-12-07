@@ -1,5 +1,21 @@
 {{define "item-list.html"}}
-{{range .Items}}
-  {{template "item-row.html" (dict "T" $.T "Lang" $.Lang "Item" .)}}
+<section class="incomplete-section" aria-labelledby="incomplete-heading">
+  <div class="incomplete-toolbar">
+    <h2 class="section-heading" id="incomplete-heading">{{call .T "incomplete_items"}} <span data-count="incomplete">{{subtract .List.ItemCount .List.DoneCount}}</span></h2>
+    {{template "bulk-actions" .}}
+  </div>
+  <div id="incomplete-items" class="item-group">
+    {{range .Items}}{{if not .Done}}{{template "item-row.html" (dict "T" $.T "Lang" $.Lang "Item" .)}}{{end}}{{end}}
+  </div>
+</section>
+<details class="completed-section" open>
+  <summary class="section-heading">{{call .T "completed_items"}} <span data-count="completed">{{.List.DoneCount}}</span></summary>
+  <div id="completed-items" class="item-group">
+    {{range .Items}}{{if .Done}}{{template "item-row.html" (dict "T" $.T "Lang" $.Lang "Item" .)}}{{end}}{{end}}
+  </div>
+</details>
 {{end}}
+
+{{define "new-items"}}
+  {{range .Items}}{{template "item-row.html" (dict "T" $.T "Item" .)}}{{end}}
 {{end}}

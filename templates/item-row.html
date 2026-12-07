@@ -2,93 +2,89 @@
 <div
   id="item-{{.Item.ID}}"
   class="item-row {{if .Item.Done}}done{{end}}"
-  x-data="{editing:false, text:'{{js .Item.Text}}', notesOpen:{{if .Item.Notes}}true{{else}}false{{end}}, notes:'{{js .Item.Notes}}', notesSaved:true, showStatus:false, notesTimer:null,
-    saveNotes() {
-      clearTimeout(this.notesTimer);
-      this.notesSaved = false;
-      this.showStatus = true;
-      this.notesTimer = setTimeout(() => {
-        const fd = new FormData();
-        fd.append('notes', this.notes);
-        fetch('/items/{{.Item.ID}}/notes', {method:'PATCH', body:fd})
-          .then(() => {
-            this.notesSaved = true;
-            setTimeout(() => { this.showStatus = false }, 1500);
-          });
-      }, 600);
-    }
-  }"
+  data-swipeable data-text="{{.Item.Text}}"
+  data-notes="{{.Item.Notes}}"
+  data-editor="{{.Item.ModifiedByName}}"
+  data-created="{{.Item.CreatedAt}}"
+  data-conflict="{{call .T "notes_conflict"}}" x-data="notesEditor($el)"
   hx-target="this"
-  hx-swap="outerHTML"
-  hx-on::after-swap="htmx.trigger('#list-stats-wrap', 'refresh-stats')">
+  hx-swap="outerHTML">
 
+  {{template "swipe-actions" (dict "T" .T)}}
+  <div class="item-content">
   <!-- Main row -->
-  <div class="item-main" x-show="!editing">
+  <div class="item-main">
     <!-- Checkbox only toggles on checkbox click -->
     <input
+      id="completion-{{.Item.ID}}"
       type="checkbox"
       class="item-check"
       {{if .Item.Done}}checked{{end}}
-      hx-patch="/items/{{.Item.ID}}/toggle"
+      aria-label="{{call .T "completed"}}: {{.Item.Text}}"
+      hx-patch="/items/{{.Item.ID}}/completion"
+      hx-vals='{"done":"{{if .Item.Done}}0{{else}}1{{end}}"}'
+      hx-disabled-elt="this"
       hx-trigger="change"
       hx-target="#item-{{.Item.ID}}"
       hx-swap="outerHTML"
-      hx-on::after-request="htmx.trigger('#list-stats-wrap', 'refresh-stats')"
+      hx-on::after-request="if (event.detail.failed) this.checked = this.defaultChecked; else htmx.trigger('#list-stats-wrap', 'refresh-stats')"
       @click.stop>
 
     <!-- Clicking the text opens the notes panel -->
-    <button type="button" class="item-text-btn" @click="notesOpen=!notesOpen">
+    <button type="button" class="item-text-btn" :aria-expanded="notesOpen" @click="notesOpen=!notesOpen">
       <span class="item-text">{{.Item.Text}}</span>
-      {{if .Item.Notes}}<span class="notes-dot" title="Has notes"></span>{{end}}
+      {{if .Item.Notes}}<span class="notes-dot" aria-hidden="true"></span>{{end}}
       <svg class="notes-chevron" :class="notesOpen ? 'open' : ''" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clip-rule="evenodd"/></svg>
     </button>
 
     <!-- Actions -->
-    <div class="item-actions">
+    <details @keydown.escape.stop="$el.open=false; $el.querySelector('summary').focus()" class="item-actions action-menu" name="item-actions">
+      <summary class="icon-btn" aria-label="{{call .T "actions"}}">{{template "menu-icon"}}</summary>
+      <div class="menu-panel">
       <button
         class="icon-btn"
-        @click="editing=true; $nextTick(()=>{ $refs.editInput.focus(); $refs.editInput.select() })"
-        title="{{call .T "edit"}}">{{template "icons/pencil" .}}</button>
+        data-input-action="/items/{{.Item.ID}}" data-method="PUT" data-field="text" data-target="#item-{{.Item.ID}}"
+      data-title="{{call .T "edit"}}" data-label="{{call .T "item_placeholder"}}" data-submit="{{call .T "save"}}" data-value="{{.Item.Text}}"
+        aria-label="{{call .T "edit"}}">{{template "icons/pencil" .}} {{call .T "edit"}}</button>
       <button
         class="icon-btn danger btn-danger"
-        hx-delete="/items/{{.Item.ID}}"
-        hx-confirm="{{call .T "delete_item_confirm"}}"
+        hx-delete="/items/{{.Item.ID}}" hx-disabled-elt="this"
+        data-undo data-confirm="{{call .T "delete_item_confirm"}}"
+      data-title="{{call .T "delete"}}" data-submit="{{call .T "delete"}}" data-subject="{{.Item.Text}}"
         hx-target="#item-{{.Item.ID}}"
         hx-swap="outerHTML"
         hx-on::after-request="htmx.trigger('#list-stats-wrap', 'refresh-stats')"
-        title="{{call .T "delete"}}">{{template "icons/trash" .}}</button>
-    </div>
+        aria-label="{{call .T "delete"}}">{{template "icons/trash" .}} {{call .T "delete"}}</button>
+      </div>
+    </details>
+  </div>
+
+  <div class="item-attribution" x-show="($el.dataset.attributed || draft.editor)" data-attributed="{{if or .Item.CreatedByName .Item.CompletedByName}}yes{{end}}" x-cloak>
+      {{if .Item.CreatedByName}}<span>{{call .T "added_by"}} <bdi>{{.Item.CreatedByName}}</bdi></span>{{end}}
+      {{if .Item.CompletedByName}}<span>{{call .T "completed_by"}} <bdi>{{.Item.CompletedByName}}</bdi></span>{{end}}
+      <span x-show="draft.editor">{{call .T "edited_by"}} <bdi x-text="draft.editor">{{.Item.ModifiedByName}}</bdi></span>
   </div>
 
   <!-- Edit view -->
-  <form
-    x-show="editing"
-    x-cloak
-    hx-put="/items/{{.Item.ID}}"
-    hx-on::after-request="editing=false"
-    @submit.prevent="htmx.trigger($el, 'submit')"
-    class="item-edit-form">
-    <input
-      type="text"
-      name="text"
-      x-model="text"
-      class="inline-edit-input"
-      @keydown.escape="editing=false"
-      x-ref="editInput">
-    <button type="submit" class="btn-xs-primary">{{call .T "save"}}</button>
-    <button type="button" class="btn-xs-ghost" @click="editing=false">{{call .T "cancel"}}</button>
-  </form>
+
 
   <!-- Notes panel -->
-  <div class="item-notes-panel" x-show="notesOpen && !editing" x-cloak x-transition:enter="notes-enter" x-transition:enter-start="notes-enter-start" x-transition:enter-end="notes-enter-end">
+  <div class="item-notes-panel" x-show="notesOpen" x-cloak>
     <textarea
       class="item-notes-textarea"
-      placeholder="Add notes, aisle number, price…"
-      x-model="notes"
+      placeholder="{{call .T "notes_placeholder"}}"
+      aria-label="{{call .T "notes"}}"
+      x-model="draft.notes"
       @input="saveNotes()"
       rows="3">{{.Item.Notes}}</textarea>
-    <span class="notes-status" x-show="showStatus && !notesSaved">saving…</span>
-    <span class="notes-status saved" x-show="showStatus && notesSaved">saved ✓</span>
+    <span class="notes-status" role="status">
+      <span x-show="draft.status === 'saving'">{{call .T "notes_saving"}}</span>
+      <span x-show="draft.status === 'saved'">{{call .T "notes_saved"}}</span>
+      <span x-show="draft.status === 'error'">{{call .T "notes_error"}}</span>
+      <span x-show="draft.status === 'conflict'">{{call .T "notes_conflict"}}</span>
+      <button type="button" class="btn-ghost-sm" x-show="draft.status === 'conflict' || draft.status === 'error'" @click="retryNotes()">{{call .T "retry"}}</button>
+    </span>
+  </div>
   </div>
 </div>
 {{end}}

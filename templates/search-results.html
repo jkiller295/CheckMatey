@@ -1,0 +1,9 @@
+{{define "search-results"}}
+  {{if .Results}}
+    <ul class="search-results">
+      {{range .Results}}<li><a href="/lists/{{.ListID}}/{{slug .Name}}{{if .ItemID.Valid}}#item-{{.ItemID.Int64}}{{end}}">{{.Name}}{{if .ItemID.Valid}} · {{.Text}}{{end}}</a></li>{{end}}
+    </ul>
+  {{else}}
+    <p>{{call .T "no_matches"}}</p>
+  {{end}}
+{{end}}

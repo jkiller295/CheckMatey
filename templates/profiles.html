@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+{{template "document-start" (dict "Page" . "Title" (call .T "select_profile"))}}
+<body class="profile-body">
+  <main class="profile-picker" x-data>
+    <img class="picker-logo logo-light" src="{{asset "/static/images/logo-light.svg"}}" alt="{{call .T "app_name"}}">
+    <img class="picker-logo logo-dark" src="{{asset "/static/images/logo-dark.svg"}}" alt="{{call .T "app_name"}}">
+    <h1>{{call .T "select_profile"}}</h1>
+    {{if .Error}}<p class="error-msg" role="alert">{{.Error}}</p>{{end}}
+    <div class="profile-grid">
+      {{range .Members}}
+      <form method="post" action="/profiles/select">
+        <button class="profile-tile" name="member" value="{{.ID}}" data-palette="{{.Palette}}" {{if eq .ID $.Member.ID}}aria-current="true"{{end}}>
+          <span class="avatar" aria-hidden="true">{{.Initials}}</span>
+          <bdi>{{.Name}}</bdi>
+        </button>
+      </form>
+      {{end}}
+      <button class="profile-tile add-profile" type="button" data-input-action="/profiles" data-field="name" data-title="{{call .T "add_profile"}}"
+        data-label="{{call .T "your_name"}}" data-submit="{{call .T "create_profile"}}">
+        <span class="avatar" aria-hidden="true">+</span>{{call .T "add_profile"}}
+      </button>
+    </div>
+  </main>
+  {{template "dialog" .}}
+</body>
+</html>

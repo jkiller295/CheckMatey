@@ -1,0 +1,112 @@
+{{define "document-start"}}
+<html lang="{{.Page.Lang}}" data-palette="{{.Page.Member.Palette}}">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      const appearance = localStorage.getItem('checklist-appearance');
+      if (appearance === 'light' || appearance === 'dark') document.documentElement.dataset.appearance = appearance;
+    } catch {}
+  </script>
+  <title>{{.Title}} · {{call .Page.T "app_name"}}</title>
+  <link rel="stylesheet" href="{{asset "/static/css/app.css"}}">
+  <link rel="icon" href="{{asset "/static/images/favicon.svg"}}" type="image/svg+xml">
+  <link rel="icon" href="{{asset "/static/images/favicon-32x32.png"}}" sizes="32x32" type="image/png">
+  <link rel="icon" href="{{asset "/static/images/favicon-16x16.png"}}" sizes="16x16" type="image/png">
+  <link rel="icon" href="{{asset "/static/images/favicon-48x48.png"}}" sizes="48x48" type="image/png">
+  <link rel="alternate icon" href="{{asset "/static/images/favicon.ico"}}" sizes="any">
+  <link rel="apple-touch-icon" href="{{asset "/static/images/apple-touch-icon.png"}}">
+  <link rel="apple-touch-icon" sizes="120x120" href="{{asset "/static/images/apple-touch-icon-120.png"}}">
+  <link rel="apple-touch-icon" sizes="152x152" href="{{asset "/static/images/apple-touch-icon-152.png"}}">
+  <link rel="apple-touch-icon" sizes="167x167" href="{{asset "/static/images/apple-touch-icon-167.png"}}">
+  <link rel="manifest" href="{{asset "/static/images/manifest.webmanifest"}}">
+  <meta name="theme-color" content="#202F50">
+  <script defer src="{{asset "/static/vendor/htmx-2.0.11.min.js"}}"></script>
+  <script defer src="{{asset "/static/js/ui.js"}}"></script>
+  <script defer src="{{asset "/static/js/dialog.js"}}"></script>
+  <script defer src="{{asset "/static/js/checklist.js"}}"></script>
+  <script defer src="{{asset "/static/js/live.js"}}"></script>
+  <script defer src="{{asset "/static/vendor/alpine-3.17.6.min.js"}}"></script>
+</head>
+{{end}}
+{{define "site-header"}}
+<header class="site-header">
+  <div class="header-inner">
+    <a href="/" class="brand">
+      <img src="{{asset "/static/images/logo-light.svg"}}" alt="{{call .T "app_name"}}" class="logo logo-light">
+      <img src="{{asset "/static/images/logo-dark.svg"}}" alt="{{call .T "app_name"}}" class="logo logo-dark">
+    </a>
+    <nav class="header-actions" aria-label="{{call .T "navigation"}}">
+      <button type="button" id="appearance-toggle" class="icon-btn" aria-pressed="false"
+              title="{{call .T "dark_mode"}}" aria-label="{{call .T "dark_mode"}}">
+        <svg class="moon-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20.8 14.1A8.9 8.9 0 0 1 9.9 3.2 9 9 0 1 0 20.8 14.1Z"/></svg>
+        <svg class="sun-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M4.9 4.9 7 7m10 10 2.1 2.1m0-14.2L17 7M7 17l-2.1 2.1"/></svg>
+      </button>
+      <a href="/profiles" class="profile-link" title="{{.Member.Name}}" aria-label="{{call .T "switch_profile"}} · {{.Member.Name}}">
+        <span class="avatar" aria-hidden="true">{{.Member.Initials}}</span>
+      </a>
+      <details class="action-menu nav-menu" x-data
+               @click.outside="$el.open=false" @keydown.escape.stop="if ($el.open) { $el.open=false; $el.querySelector('summary').focus() }">
+        <summary class="icon-btn" aria-label="{{call .T "navigation"}}" title="{{call .T "navigation"}}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </summary>
+        <div class="menu-panel" @click="$el.closest('details').open=false">
+          <a href="/">{{call .T "all_lists"}}</a>
+          <a href="/settings/profile">{{call .T "profile_settings"}}</a>
+          <a href="/profiles">{{call .T "switch_profile"}}</a>
+          <a href="/settings/backups">{{call .T "backup_restore"}}</a>
+          {{if .List}}
+          <button type="button" data-show-search>{{call .T "find_items"}}</button>
+          <button type="button" data-wake-lock hidden aria-pressed="false"
+            data-idle="{{call .T "wake_idle"}}" data-active="{{call .T "wake_active"}}"
+            data-paused="{{call .T "wake_paused"}}" data-denied="{{call .T "wake_denied"}}">{{call .T "wake_idle"}}</button>
+          {{else if .Overview}}
+          <button type="button" data-show-search>{{call .T "search_all"}}</button>
+          {{end}}
+
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+{{end}}
+{{define "menu-icon"}}
+<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.75"/><circle cx="12" cy="12" r="1.75"/><circle cx="19" cy="12" r="1.75"/></svg>
+{{end}}
+
+{{define "dialog"}}
+<dialog id="app-dialog" aria-labelledby="dialog-title" aria-describedby="dialog-message"
+ data-duplicate-title="{{call .T "duplicates_title"}}" data-duplicate-message="{{call .T "duplicates_message"}}"
+ data-add-anyway="{{call .T "add_anyway"}}" data-cancel="{{call .T "cancel"}}" data-error="{{call .T "request_failed"}}" data-close="{{call .T "dismiss_notification"}}"
+ data-remote-deleted="{{call .T "remote_list_deleted"}}" data-app-name="{{call .T "app_name"}}">
+  <div class="dialog-heading"><span id="dialog-icon" aria-hidden="true" hidden></span><h2 id="dialog-title"></h2></div>
+  <p id="dialog-message"></p>
+  <form id="dialog-form">
+    <label for="dialog-input"></label>
+    <input id="dialog-input" autocomplete="off">
+    <label for="dialog-lines"></label>
+    <textarea id="dialog-lines" rows="6"></textarea>
+    <p id="dialog-error" role="alert" hidden></p>
+    <div class="modal-actions">
+      <button type="button" class="btn-ghost" data-dialog-cancel>{{call .T "cancel"}}</button>
+      <button type="submit" class="btn-primary" data-dialog-submit></button>
+    </div>
+  </form>
+</dialog>
+<div class="status-stack">
+  <div id="connection-status" role="status" aria-atomic="true"
+    data-offline="{{call .T "connection_offline"}}" data-reconnecting="{{call .T "connection_reconnecting"}}"></div>
+  <div id="toasts" role="status" aria-live="polite"></div>
+</div>
+{{end}}
+
+{{define "swipe-actions"}}
+<div class="swipe-actions">
+  <span class="swipe-complete" aria-hidden="true">✓ {{call .T "swipe_complete"}}</span>
+  <span class="swipe-reopen" aria-hidden="true">↶ {{call .T "swipe_reopen"}}</span>
+  <span class="swipe-edit" aria-hidden="true">{{template "icons/pencil" .}} {{if .Card}}{{call .T "rename"}}{{else}}{{call .T "edit"}}{{end}}</span>
+  <button type="button" class="swipe-delete" data-swipe-action="left">{{template "icons/trash" .}} {{call .T "delete"}}</button>
+</div>
+{{end}}
